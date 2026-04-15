@@ -35,6 +35,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// Callback invoked when the user toggles private mode.
     var onTogglePrivateMode: (() -> Void)?
 
+    /// Callback invoked when the user toggles local Whisper mode.
+    var onToggleLocalWhisper: (() -> Void)?
+
     // MARK: - Onboarding mode
 
     /// When true, the menu shows a minimal onboarding hint instead of
@@ -207,6 +210,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
             menu.addItem(.separator())
         }
+
+        // --- Local Whisper toggle (all macOS versions) ---
+
+        let whisperItem = NSMenuItem(
+            title: "Local Whisper",
+            action: #selector(toggleLocalWhisperAction),
+            keyEquivalent: ""
+        )
+        whisperItem.target = self
+        whisperItem.image = NSImage(
+            systemSymbolName: "waveform.badge.mic",
+            accessibilityDescription: nil)
+        if DictationMode.current == .localWhisper {
+            whisperItem.state = .on
+        }
+        menu.addItem(whisperItem)
+        menu.addItem(.separator())
 
         // --- Primary actions ---
 
@@ -658,6 +678,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func togglePrivateModeAction() {
         onTogglePrivateMode?()
+    }
+
+    @objc private func toggleLocalWhisperAction() {
+        onToggleLocalWhisper?()
     }
 
     /// Update the private mode menu item checkmark and status text.

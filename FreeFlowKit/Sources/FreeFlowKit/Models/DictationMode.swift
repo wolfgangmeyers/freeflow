@@ -11,13 +11,31 @@ import Foundation
 public enum DictationMode: String, CaseIterable, Sendable {
     case cloud
     case local
+    case localWhisper
 
     /// Human-readable name for display in settings.
     public var displayName: String {
         switch self {
         case .cloud: return "Cloud"
         case .local: return "On-Device"
+        case .localWhisper: return "Local Whisper"
         }
+    }
+
+    /// Whether this mode keeps audio on-device (no network calls for transcription).
+    public var isOnDevice: Bool {
+        switch self {
+        case .cloud: return false
+        case .local, .localWhisper: return true
+        }
+    }
+
+    /// Whether this mode needs an OpenAI API key to operate.
+    ///
+    /// On-device modes transcribe and polish locally and must not trigger
+    /// the OpenAI API-key prompt on launch or on mode change.
+    public var requiresOpenAIKey: Bool {
+        !isOnDevice
     }
 
     // MARK: - Persistence

@@ -101,8 +101,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// and hotkey registration. Otherwise show the onboarding window so
     /// the user can enter one.
     private func determineLaunchFlow() {
-        if DictationMode.current == .local && DictationMode.isLocalAvailable {
+        let mode = DictationMode.current
+        if mode == .local && DictationMode.isLocalAvailable {
             Log.debug("[AppDelegate] Local mode, checking permissions")
+            checkPermissions()
+        } else if mode == .localWhisper {
+            Log.debug("[AppDelegate] Local Whisper mode, checking permissions")
             checkPermissions()
         } else if ServiceConfig.shared.isConfigured {
             Log.debug("[AppDelegate] API key present, checking permissions")
@@ -261,6 +265,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             streamingProvider = SpeechAnalyzerStreamingProvider(
                 polishChatClient: polisher, language: language)
             onSessionExpired = nil
+        } else if DictationMode.current == .localWhisper {
+            let polisher: (any PolishChatClient)?
+            if #available(macOS 26, *) {
+                polisher = FoundationModelChatClient()
+            } else {
+                polisher = nil
+            }
+            dictationProvider = WhisperKitDictationProvider(
+                polishChatClient: polisher, language: language)
+            streamingProvider = nil
+            onSessionExpired = nil
         } else {
             let polishClient = OpenAIChatClient(
                 apiKey: ServiceConfig.shared.openAIAPIKey ?? "")
@@ -275,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        let isLocal = DictationMode.current == .local
+        let isLocal = DictationMode.current.isOnDevice
         Log.debug("[AppDelegate] setupPipeline: isLocal=\(isLocal), mode=\(DictationMode.current.rawValue)")
         let newPipeline = DictationPipeline(
             audioProvider: audioProvider,
@@ -312,7 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onSessionExpired = { [weak self] in
             self?.resetAPIKey()
         }
-        controller.viewModel.isPrivateMode = DictationMode.current == .local
+        controller.viewModel.isPrivateMode = DictationMode.current.isOnDevice
         hudController = controller
     }
 
@@ -345,6 +360,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onTogglePrivateMode = { [weak self] in
             self?.togglePrivateMode()
         }
+
+        controller.onToggleLocalWhisper = { [weak self] in
+            self?.toggleLocalWhisper()
+        }
+    }
+
+    /// Toggle between the current mode and local-Whisper mode.
+    ///
+    /// Selecting local-Whisper overrides any other mode. Deselecting it
+    /// returns to cloud mode, which requires an API key — prompt if
+    /// none is configured.
+    private func toggleLocalWhisper() {
+        let newMode: DictationMode
+        if DictationMode.current == .localWhisper {
+            if !ServiceConfig.shared.isConfigured {
+                let controller = ensureOnboardingController()
+                controller.showAPIKeyEntry()
+                return
+            }
+            newMode = .cloud
+        } else {
+            newMode = .localWhisper
+        }
+        DictationMode.current = newMode
+        Log.debug("[AppDelegate] Local Whisper toggled: \(newMode.rawValue)")
+        rebuildPipeline()
+        hudController?.viewModel.isPrivateMode = newMode.isOnDevice
     }
 
     /// Register a global keyboard shortcut to toggle private mode.

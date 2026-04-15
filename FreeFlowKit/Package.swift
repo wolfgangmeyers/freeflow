@@ -13,6 +13,12 @@ let package = Package(
             targets: ["FreeFlowKit"]
         )
     ],
+    dependencies: [
+        .package(
+            url: "https://github.com/argmaxinc/WhisperKit",
+            from: "0.9.0"
+        )
+    ],
     targets: [
         .target(
             name: "ObjCExceptionCatcher",
@@ -21,7 +27,10 @@ let package = Package(
         ),
         .target(
             name: "FreeFlowKit",
-            dependencies: ["ObjCExceptionCatcher"],
+            dependencies: [
+                "ObjCExceptionCatcher",
+                .product(name: "WhisperKit", package: "WhisperKit"),
+            ],
             path: "Sources/FreeFlowKit"
         ),
         .testTarget(
