@@ -97,8 +97,10 @@ final class OnboardingController {
 
         // Delay slightly so the web view has loaded before we push.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.bridge.pushOnboardingState()
-            self?.bridge.pushStepIcons()
+            guard let self else { return }
+            self.bridge.pushOnboardingState()
+            self.pushCurrentPermissionStatus()
+            self.bridge.pushStepIcons()
         }
     }
 
@@ -296,18 +298,7 @@ final class OnboardingController {
     // MARK: - Action: checkAccessibility
 
     private func handleCheckAccessibility() {
-        let granted = permissionProvider?.checkAccessibility() == .granted
-
-        // Check the actual system microphone authorization status rather
-        // than relying on a UserDefaults flag that may not be set if the
-        // permission was granted outside the onboarding flow.
-        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-        let micGranted = micStatus == .authorized
-
-        bridge.pushPermissionStatus(
-            accessibility: granted ? "granted" : "denied",
-            microphone: micGranted ? "granted" : (micStatus == .denied ? "denied" : "unknown")
-        )
+        let granted = pushCurrentPermissionStatus()
 
         // Start polling every 2s until granted.
         if !granted {
@@ -333,15 +324,7 @@ final class OnboardingController {
     }
 
     private func pollAccessibility() {
-        let granted = permissionProvider?.checkAccessibility() == .granted
-
-        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-        let micGranted = micStatus == .authorized
-
-        bridge.pushPermissionStatus(
-            accessibility: granted ? "granted" : "denied",
-            microphone: micGranted ? "granted" : (micStatus == .denied ? "denied" : "unknown")
-        )
+        let granted = pushCurrentPermissionStatus()
 
         if granted {
             stopAccessibilityPolling()
@@ -352,20 +335,41 @@ final class OnboardingController {
 
     private func handleOpenAccessibilitySettings() {
         permissionProvider?.openAccessibilitySettings()
+        pushCurrentPermissionStatus()
+        startAccessibilityPolling()
     }
 
     // MARK: - Action: requestMicrophone
 
     private func handleRequestMicrophone() {
         Task {
-            let granted = await requestMicrophoneAccess()
-
-            let accGranted = permissionProvider?.checkAccessibility() == .granted
-            bridge.pushPermissionStatus(
-                accessibility: accGranted ? "granted" : "denied",
-                microphone: granted ? "granted" : "denied"
-            )
+            _ = await requestMicrophoneAccess()
+            pushCurrentPermissionStatus()
         }
+    }
+
+    /// Push the current system permission state to the onboarding page.
+    ///
+    /// Permissions can be granted before FreeFlow starts, so onboarding
+    /// reads the current state directly instead of waiting for Settings to
+    /// emit a new grant transition after the user opens the pane.
+    @discardableResult
+    private func pushCurrentPermissionStatus() -> Bool {
+        let accessibilityGranted = permissionProvider?.checkAccessibility() == .granted
+
+        // Check the actual system microphone authorization status rather
+        // than relying on a UserDefaults flag that may not be set if the
+        // permission was granted outside the onboarding flow.
+        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        let microphone = micStatus == .authorized
+            ? "granted" : (micStatus == .denied ? "denied" : "unknown")
+
+        bridge.pushPermissionStatus(
+            accessibility: accessibilityGranted ? "granted" : "denied",
+            microphone: microphone
+        )
+
+        return accessibilityGranted
     }
 
     private func requestMicrophoneAccess() async -> Bool {

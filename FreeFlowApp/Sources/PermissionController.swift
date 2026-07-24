@@ -104,6 +104,9 @@ final class PermissionController {
             and inject transcribed text into applications. Open System \
             Settings > Privacy & Security > Accessibility and enable \
             access for FreeFlow.
+
+            If FreeFlow is already enabled there but still asks for access, \
+            quit and reopen FreeFlow after confirming it is enabled.
             """
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Open System Settings")

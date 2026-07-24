@@ -1239,6 +1239,7 @@
                     accessibility: "unknown",
                     microphone: "unknown",
                 };
+                var accessibilityDeniedChecks = 0;
 
                 // ----------------------------------------------------------------
                 // Initialization
@@ -1501,6 +1502,11 @@
                 function handlePermissionStatus(data) {
                     if (data.accessibility !== undefined) {
                         permissions.accessibility = data.accessibility;
+                        if (data.accessibility === "granted") {
+                            accessibilityDeniedChecks = 0;
+                        } else {
+                            accessibilityDeniedChecks += 1;
+                        }
                         updateAccessibilityUI();
                     }
                     if (data.microphone !== undefined) {
@@ -1519,6 +1525,10 @@
                         if (granted) {
                             status.textContent = "Accessibility access granted.";
                             status.className = "permission-status permission-granted";
+                        } else if (accessibilityDeniedChecks >= 3) {
+                            status.textContent =
+                                "Still waiting. If FreeFlow is already enabled in Settings, quit and reopen FreeFlow after confirming it is enabled.";
+                            status.className = "permission-status permission-waiting";
                         } else {
                             status.textContent = "Waiting for accessibility access\u2026";
                             status.className = "permission-status permission-waiting";
