@@ -125,6 +125,21 @@ public final class AppTextInjector: TextInjecting, @unchecked Sendable {
                     return
                 }
             } catch let error as InjectionError where error.isTerminal {
+                if shouldAttemptRemoteKeystrokeFallback(
+                    after: error, context: context, priorError: lastError)
+                {
+                    guard Self.isContextStillFrontmost(context) else {
+                        Log.debug(
+                            "[Injection] Remote fallback skipped because focus changed"
+                        )
+                        throw error
+                    }
+                    Log.debug(
+                        "[Injection] Paste not consumed by local target; trying remote keystroke fallback"
+                    )
+                    try injectViaKeystrokes(text: text)
+                    return
+                }
                 throw error
             } catch {
                 lastError = error
@@ -140,6 +155,87 @@ public final class AppTextInjector: TextInjecting, @unchecked Sendable {
     /// Return the ordered list of strategies to try for the given bundle ID.
     public static func strategies(for bundleID: String) -> [InjectionStrategy] {
         return strategyMap[bundleID] ?? defaultStrategies
+    }
+
+    /// Whether a failed local paste should fall back to focused-window
+    /// keystrokes for a remote desktop client.
+    ///
+    /// Remote desktop viewers often expose the session as a single local
+    /// window, not as a macOS text field. Accessibility and paste consumption
+    /// can both report “no local target” even though the remote session has a
+    /// focused text field. In that case, CGEvent Unicode keystrokes can still
+    /// reach the viewer and be forwarded to the remote machine.
+    ///
+    /// The fallback posts text to the currently focused app/window and cannot
+    /// confirm delivery. It depends on FreeFlow's Accessibility permission and
+    /// may still be blocked by macOS security state or the remote client.
+    func shouldAttemptRemoteKeystrokeFallback(
+        after error: Error,
+        context: AppContext,
+        priorError: Error? = nil
+    ) -> Bool {
+        guard let injectionError = error as? InjectionError,
+            case .pasteNotConsumed = injectionError
+        else {
+            return false
+        }
+        guard let priorInjectionError = priorError as? InjectionError,
+            case .noFocusedElement = priorInjectionError
+        else {
+            return false
+        }
+
+        return Self.isRemoteDesktopContext(context)
+    }
+
+    private static func isRemoteDesktopContext(_ context: AppContext) -> Bool {
+        let bundleID = context.bundleID.lowercased()
+        let appName = context.appName.lowercased()
+
+        let remoteBundleIDs = [
+            "com.apple.screensharing",
+            "com.microsoft.rdc.macos",
+            "com.microsoft.rdc.mac",
+            "com.realvnc.vncviewer",
+            "com.p5sys.jump.mac.viewer",
+            "com.anydesk.anydesk",
+            "com.teamviewer.teamviewer",
+            "com.parsecapp.parsec",
+            "com.rustdesk.rustdesk",
+            "com.moonlight-stream.moonlight",
+            "com.nomachine.nxplayer",
+        ]
+        if remoteBundleIDs.contains(bundleID) { return true }
+
+        let remoteAppNames: Set<String> = [
+            "screen sharing",
+            "microsoft remote desktop",
+            "windows app",
+            "vnc viewer",
+            "jump desktop",
+            "anydesk",
+            "teamviewer",
+            "parsec",
+            "rustdesk",
+            "moonlight",
+            "nomachine",
+        ]
+        return remoteAppNames.contains(appName)
+    }
+
+    /// Check focus again immediately before posting keystrokes.
+    ///
+    /// Paste probing waits briefly for a target app to read the clipboard. If
+    /// focus changes during that wait, synthetic keystrokes would go to the new
+    /// app rather than the remote viewer described by the captured context.
+    private static func isContextStillFrontmost(_ context: AppContext) -> Bool {
+        #if canImport(AppKit)
+            guard !context.bundleID.isEmpty else { return false }
+            let frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            return frontmostBundleID == context.bundleID
+        #else
+            return false
+        #endif
     }
 
     // MARK: - Strategy 1: Accessibility API
