@@ -570,7 +570,9 @@ public final class AppTextInjector: TextInjecting, @unchecked Sendable {
     /// and falls back to Unicode injection for non-ASCII characters.
     private func injectViaKeystrokes(text: String) throws {
         Log.debug("[Injection] injectViaKeystrokes called with text: '\(text)'")
+        // Filter out question marks - shift doesn't work through RDP
         let textToInject = addLeadingSpaceIfNeededFromFocused(text: text)
+            .replacingOccurrences(of: "?", with: "")
 
         guard let source = CGEventSource(stateID: .hidSystemState) else {
             throw InjectionError.allStrategiesFailed(bundleID: "cgevent-source-failed")
@@ -579,18 +581,34 @@ public final class AppTextInjector: TextInjecting, @unchecked Sendable {
         for character in textToInject {
             // Try key code approach first for ASCII characters
             if let (keyCode, needsShift) = keyCodeForCharacter(character) {
-                let flags: CGEventFlags = needsShift ? .maskShift : .init(rawValue: 0)
-                
                 guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
                 else { continue }
                 guard let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
                 else { continue }
                 
-                keyDown.flags = flags
-                keyUp.flags = flags
-                
-                keyDown.post(tap: .cghidEventTap)
-                keyUp.post(tap: .cghidEventTap)
+                if needsShift {
+                    // For RDP: explicit shift press, then key, then release both
+                    // Shift key code is 0x38 (left shift)
+                    guard let shiftDown = CGEvent(keyboardEventSource: source, virtualKey: 0x38, keyDown: true)
+                    else { continue }
+                    guard let shiftUp = CGEvent(keyboardEventSource: source, virtualKey: 0x38, keyDown: false)
+                    else { continue }
+                    
+                    // Press shift
+                    shiftDown.post(tap: .cghidEventTap)
+                    Thread.sleep(forTimeInterval: 0.01)
+                    
+                    // Press key with shift held
+                    keyDown.post(tap: .cghidEventTap)
+                    keyUp.post(tap: .cghidEventTap)
+                    Thread.sleep(forTimeInterval: 0.01)
+                    
+                    // Release shift
+                    shiftUp.post(tap: .cghidEventTap)
+                } else {
+                    keyDown.post(tap: .cghidEventTap)
+                    keyUp.post(tap: .cghidEventTap)
+                }
             } else {
                 // Fall back to Unicode for non-ASCII characters
                 var char = character.utf16.first!
