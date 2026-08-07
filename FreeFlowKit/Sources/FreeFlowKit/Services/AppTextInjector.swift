@@ -91,6 +91,10 @@ public final class AppTextInjector: TextInjecting, @unchecked Sendable {
 
         // Messages — pasteboard
         "com.apple.MobileSMS": [.pasteboard, .accessibility],
+
+        // Remote Desktop — keystroke only (clipboard doesn't sync)
+        "com.microsoft.rdc.macos": [.keystroke],
+        "com.microsoft.rdc.mac": [.keystroke],
     ]
 
     /// Default strategy order when an app is not in the strategy map.
@@ -471,36 +475,137 @@ public final class AppTextInjector: TextInjecting, @unchecked Sendable {
 
     // MARK: - Strategy 3: Keystroke Simulation
 
+    /// Map ASCII characters to virtual key codes and modifier flags.
+    /// Returns nil for characters that can't be typed via key codes.
+    private func keyCodeForCharacter(_ char: Character) -> (keyCode: CGKeyCode, shift: Bool)? {
+        let ascii = char.asciiValue ?? 0
+        switch ascii {
+        // Lowercase letters
+        case 97: return (0x00, false)   // a
+        case 98: return (0x0B, false)  // b
+        case 99: return (0x08, false)   // c
+        case 100: return (0x02, false)  // d
+        case 101: return (0x0E, false)  // e
+        case 102: return (0x03, false)  // f
+        case 103: return (0x05, false)  // g
+        case 104: return (0x04, false)  // h
+        case 105: return (0x22, false)  // i
+        case 106: return (0x26, false)  // j
+        case 107: return (0x28, false)  // k
+        case 108: return (0x25, false)  // l
+        case 109: return (0x2E, false)  // m
+        case 110: return (0x2D, false)  // n
+        case 111: return (0x1F, false)  // o
+        case 112: return (0x23, false)  // p
+        case 113: return (0x0C, false)  // q
+        case 114: return (0x0F, false)  // r
+        case 115: return (0x01, false)  // s
+        case 116: return (0x11, false)  // t
+        case 117: return (0x20, false)  // u
+        case 118: return (0x09, false)  // v
+        case 119: return (0x0D, false)  // w
+        case 120: return (0x07, false)  // x
+        case 121: return (0x10, false)  // y
+        case 122: return (0x06, false)  // z
+        // Uppercase letters (same key codes, shift pressed)
+        case 65: return (0x00, true)   // A
+        case 66: return (0x0B, true)   // B
+        case 67: return (0x08, true)   // C
+        case 68: return (0x02, true)   // D
+        case 69: return (0x0E, true)   // E
+        case 70: return (0x03, true)   // F
+        case 71: return (0x05, true)   // G
+        case 72: return (0x04, true)   // H
+        case 73: return (0x22, true)   // I
+        case 74: return (0x26, true)   // J
+        case 75: return (0x28, true)   // K
+        case 76: return (0x25, true)   // L
+        case 77: return (0x2E, true)   // M
+        case 78: return (0x2D, true)   // N
+        case 79: return (0x1F, true)   // O
+        case 80: return (0x23, true)   // P
+        case 81: return (0x0C, true)   // Q
+        case 82: return (0x0F, true)   // R
+        case 83: return (0x01, true)   // S
+        case 84: return (0x11, true)   // T
+        case 85: return (0x20, true)   // U
+        case 86: return (0x09, true)   // V
+        case 87: return (0x0D, true)   // W
+        case 88: return (0x07, true)   // X
+        case 89: return (0x10, true)   // Y
+        case 90: return (0x06, true)   // Z
+        // Numbers
+        case 48: return (0x29, false)  // 0
+        case 49: return (0x12, false)  // 1
+        case 50: return (0x13, false)  // 2
+        case 51: return (0x14, false)  // 3
+        case 52: return (0x15, false)  // 4
+        case 53: return (0x17, false)  // 5
+        case 54: return (0x16, false)  // 6
+        case 55: return (0x1A, false)  // 7
+        case 56: return (0x1C, false)  // 8
+        case 57: return (0x19, false)  // 9
+        // Space and common punctuation
+        case 32: return (0x31, false)  // space
+        case 46: return (0x2F, false)  // . (period)
+        case 44: return (0x2B, false)  // , (comma)
+        case 39: return (0x27, false)  // ' (apostrophe)
+        case 45: return (0x1B, false)  // - (hyphen)
+        case 61: return (0x18, false)  // = (equals)
+        case 91: return (0x21, false)  // [ (left bracket)
+        case 93: return (0x1E, false)  // ] (right bracket)
+        case 59: return (0x29, false)  // ; (semicolon) - same key as 0
+        case 47: return (0x2C, false)  // / (slash)
+        case 63: return (0x2C, true)   // ? (question mark) - same key as slash, shifted
+        case 92: return (0x2A, false)  // \ (backslash)
+        // Newline
+        case 10: return (0x24, false)  // enter
+        default: return nil
+        }
+    }
+
     /// Inject text by simulating individual keystrokes via CGEvent.
     ///
-    /// This is the slowest strategy but works for apps that do not respond to
-    /// accessibility value writes or paste commands. Each character is sent as
-    /// a key-down/key-up pair using CGEvent with Unicode input.
+    /// Uses actual key codes for ASCII characters (works through remote desktop)
+    /// and falls back to Unicode injection for non-ASCII characters.
     private func injectViaKeystrokes(text: String) throws {
+        Log.debug("[Injection] injectViaKeystrokes called with text: '\(text)'")
         let textToInject = addLeadingSpaceIfNeededFromFocused(text: text)
 
         guard let source = CGEventSource(stateID: .hidSystemState) else {
             throw InjectionError.allStrategiesFailed(bundleID: "cgevent-source-failed")
         }
 
-        for character in textToInject.utf16 {
-            guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)
-            else {
-                continue
+        for character in textToInject {
+            // Try key code approach first for ASCII characters
+            if let (keyCode, needsShift) = keyCodeForCharacter(character) {
+                let flags: CGEventFlags = needsShift ? .maskShift : .init(rawValue: 0)
+                
+                guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
+                else { continue }
+                guard let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
+                else { continue }
+                
+                keyDown.flags = flags
+                keyUp.flags = flags
+                
+                keyDown.post(tap: .cghidEventTap)
+                keyUp.post(tap: .cghidEventTap)
+            } else {
+                // Fall back to Unicode for non-ASCII characters
+                var char = character.utf16.first!
+                guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)
+                else { continue }
+                guard let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+                else { continue }
+                
+                keyDown.keyboardSetUnicodeString(stringLength: 1, unicodeString: &char)
+                keyUp.keyboardSetUnicodeString(stringLength: 1, unicodeString: &char)
+                
+                keyDown.post(tap: .cghidEventTap)
+                keyUp.post(tap: .cghidEventTap)
             }
-            guard let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
-            else {
-                continue
-            }
-
-            var char = character
-            keyDown.keyboardSetUnicodeString(stringLength: 1, unicodeString: &char)
-            keyUp.keyboardSetUnicodeString(stringLength: 1, unicodeString: &char)
-
-            keyDown.post(tap: .cghidEventTap)
-            keyUp.post(tap: .cghidEventTap)
-
-            // Small delay between keystrokes to avoid overwhelming the target app
+            
             Thread.sleep(forTimeInterval: 0.005)
         }
     }

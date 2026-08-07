@@ -209,3 +209,54 @@ paths — stdout is block-buffered when redirected to a file, hiding output duri
 ## Documentation
 
 Don't create too many summary documents and markdown files.
+## Local Build and Install
+
+To build and install FreeFlow locally for testing:
+
+```bash
+cd ~/code/freeflow
+make build
+```
+
+The built app is at `./DerivedData/Build/Products/Debug/FreeFlow.app`.
+
+### Clean Install
+
+When reinstalling FreeFlow (e.g., after code changes), purge the old state first:
+
+```bash
+# 1. Kill any running FreeFlow process
+pkill -9 -f "FreeFlow.app/Contents/MacOS/FreeFlow"
+
+# 2. Reset Accessibility permissions
+tccutil reset Accessibility com.wolfgangmeyers.FreeFlow 2>/dev/null || tccutil reset Accessibility
+
+# 3. Remove the old app
+rm -rf /Applications/FreeFlow.app
+
+# 4. Remove preferences and support files
+rm -rf ~/Library/Preferences/com.wolfgangmeyers.FreeFlow.plist
+rm -rf ~/Library/Application\ Support/FreeFlow
+
+# 5. Build fresh
+cd ~/code/freeflow
+rm -rf ./DerivedData
+xcodebuild -project FreeFlow.xcodeproj -scheme FreeFlowApp -configuration Debug -derivedDataPath ./DerivedData build
+
+# 6. Install and sign
+cp -R ./DerivedData/Build/Products/Debug/FreeFlow.app /Applications/
+codesign --force --sign - /Applications/FreeFlow.app
+
+# 7. Launch
+open /Applications/FreeFlow.app
+```
+
+When launched, macOS will prompt for Accessibility permission. Grant it to enable text injection.
+
+### Why Accessibility Matters
+
+FreeFlow uses the Accessibility API for:
+- Reading text field contents to detect cursor position
+- Injecting text via keystroke simulation (CGEvent)
+
+Without Accessibility permission, text injection will not work.
