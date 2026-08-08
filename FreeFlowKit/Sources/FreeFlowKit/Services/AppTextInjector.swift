@@ -535,7 +535,7 @@ public final class AppTextInjector: TextInjecting, @unchecked Sendable {
         case 89: return (0x10, true)   // Y
         case 90: return (0x06, true)   // Z
         // Numbers
-        case 48: return (0x29, false)  // 0
+        case 48: return (0x1D, false)  // 0
         case 49: return (0x12, false)  // 1
         case 50: return (0x13, false)  // 2
         case 51: return (0x14, false)  // 3
